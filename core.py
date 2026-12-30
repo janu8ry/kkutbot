@@ -21,6 +21,8 @@ from database.models import User
 
 logger = logging.getLogger("kkutbot")
 
+LOG_RETENTION_DAYS = 180
+
 intents = discord.Intents(message_content=True, members=True, guilds=True, emojis=True, messages=True, reactions=True, typing=True)
 
 
@@ -51,6 +53,7 @@ class Kkutbot(commands.AutoShardedBot):
         if not config.is_test:
             self.scheduler.add_job(self.backup_data, "cron", hour=0, minute=0, second=0)
             self.scheduler.add_job(self.backup_log, "cron", hour=0, minute=5, second=0)
+            self.scheduler.add_job(self.cleanup_logs, "cron", hour=0, minute=10, second=0)
             self.scheduler.add_job(self.update_koreanbots, "interval", minutes=30)
 
     @staticmethod
@@ -144,6 +147,26 @@ class Kkutbot(commands.AutoShardedBot):
             logger.info("로그 백업 완료!")
         else:
             logger.info("로그 백업을 실패했습니다.")
+
+    async def cleanup_logs(self) -> None:
+        cutoff = datetime.now() - timedelta(days=LOG_RETENTION_DAYS)
+        removed = 0
+        for name in os.listdir("logs"):
+            try:
+                date = datetime.strptime(name.split(".", 1)[0], "%Y-%m-%d")
+            except ValueError:
+                continue
+            if date < cutoff:
+                os.remove(os.path.join("logs", name))
+                removed += 1
+        ch = self.get_channel(config.channels.backup_log)
+        if isinstance(ch, discord.TextChannel):
+            async for msg in ch.history(limit=None, before=cutoff):
+                if msg.author == self.user:
+                    await msg.delete()
+                    removed += 1
+        if removed:
+            logger.info(f"보존 기간이 지난 로그 {removed}개를 삭제했습니다.")
 
     async def reset_quest(self) -> None:
         public = await self.db.get_public()
